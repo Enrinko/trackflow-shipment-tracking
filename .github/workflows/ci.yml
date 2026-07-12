@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: golangci-lint (same image as `make lint`)
+        run: docker run --rm -v "$PWD":/src -w /src -e GOFLAGS=-buildvcs=false golangci/golangci-lint:v2.12.2-alpine golangci-lint run
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start infrastructure
+        run: docker compose up -d postgres redis nats
+      - name: gofmt check
+        run: docker compose run --rm tools sh -c 'test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)'
+      - name: go vet
+        run: docker compose run --rm tools go vet ./...
+      - name: Unit + integration tests with coverage
+        run: docker compose run --rm tools go test -race -count=1 -tags=integration -coverprofile=coverage.out -covermode=atomic ./...
+      - name: Coverage report
+        run: docker compose run --rm tools go tool cover -func=coverage.out
+      - name: govulncheck
+        run: docker compose run --rm tools sh -c 'go run golang.org/x/vuln/cmd/govulncheck@latest ./...'
+      - name: Teardown
+        if: always()
+        run: docker compose down -v
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production images and start the full stack
+        run: docker compose up -d --build
+      - name: End-to-end tests
+        run: docker compose run --rm tools go test -race -count=1 -tags=e2e ./test/e2e/...
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs ingest tracker
+      - name: Teardown
+        if: always()
+        run: docker compose down -v

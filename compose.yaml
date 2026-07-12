@@ -1,0 +1,109 @@
+name: trackflow
+
+x-go-caches: &go-caches
+  volumes:
+    - .:/src
+    - gomod:/go/pkg/mod
+    - gocache:/gocache
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-trackflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trackflow}
+      POSTGRES_DB: ${POSTGRES_DB:-trackflow}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  nats:
+    image: nats:2.14-alpine
+    command: ["-js", "-m", "8222"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  ingest:
+    build:
+      context: .
+      target: runtime
+      args:
+        SERVICE: ingest
+    ports:
+      - "${INGEST_GRPC_PORT:-8131}:9090"
+    environment:
+      GRPC_ADDR: ":9090"
+      ADMIN_ADDR: ":9091"
+      NATS_URL: nats://nats:4222
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      nats:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app", "-healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  tracker:
+    build:
+      context: .
+      target: runtime
+      args:
+        SERVICE: tracker
+    ports:
+      - "${TRACKER_HTTP_PORT:-8130}:8080"
+    environment:
+      HTTP_ADDR: ":8080"
+      ADMIN_ADDR: ":9091"
+      DATABASE_URL: postgres://${POSTGRES_USER:-trackflow}:${POSTGRES_PASSWORD:-trackflow}@postgres:5432/${POSTGRES_DB:-trackflow}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      NATS_URL: nats://nats:4222
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app", "-healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Dev/CI toolbox: tests, vet, tidy run here — the host never needs Go.
+  tools:
+    image: golang:1.26-alpine
+    working_dir: /src
+    profiles: [tools]
+    <<: *go-caches
+    environment:
+      GOCACHE: /gocache
+      GOFLAGS: -buildvcs=false
+      DATABASE_URL: postgres://${POSTGRES_USER:-trackflow}:${POSTGRES_PASSWORD:-trackflow}@postgres:5432/${POSTGRES_DB:-trackflow}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      NATS_URL: nats://nats:4222
+      TRACKER_BASE_URL: http://tracker:8080
+      INGEST_GRPC_TARGET: ingest:9090
+
+volumes:
+  pgdata:
+  gomod:
+  gocache:

@@ -1,0 +1,28 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - gosec
+    - misspell
+    - gocritic
+    - unconvert
+    - copyloopvar
+    - nilerr
+    - bodyclose
+    - noctx
+  settings:
+    gosec:
+      excludes:
+        - G404 # math/rand is fine for non-crypto tracking-number suffixes (documented)
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - noctx
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
