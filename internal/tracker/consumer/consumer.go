@@ -79,7 +79,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 	for {
 		if ctx.Err() != nil {
 			c.log.Info("consumer stopped")
-			return nil
+			return nil //nolint:nilerr // cancellation is the normal stop signal, not a failure
 		}
 		if err := c.ProcessOnce(ctx); err != nil {
 			// Fetch-level failures (broker restart etc.): log and retry with
@@ -98,7 +98,7 @@ func (c *Consumer) ProcessOnce(ctx context.Context) error {
 	batch, err := c.fetcher.Fetch(c.opts.BatchSize, jetstream.FetchMaxWait(c.opts.BatchWait))
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil
+			return nil //nolint:nilerr // graceful shutdown: cancellation is not a failure
 		}
 		return err
 	}

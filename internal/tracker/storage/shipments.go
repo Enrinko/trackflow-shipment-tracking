@@ -116,7 +116,7 @@ func (r *Repo) ListEvents(ctx context.Context, shipmentID uuid.UUID, limit int32
 	}
 
 	var next int64
-	if int32(len(events)) == limit {
+	if len(events) == int(limit) {
 		next = lastID
 	}
 	return events, next, nil

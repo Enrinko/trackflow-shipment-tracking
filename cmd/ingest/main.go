@@ -102,7 +102,8 @@ func run(cfg config.Ingest, log *slog.Logger) error {
 	g, ctx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
-		lis, err := net.Listen("tcp", cfg.GRPCAddr)
+		var lc net.ListenConfig
+		lis, err := lc.Listen(ctx, "tcp", cfg.GRPCAddr)
 		if err != nil {
 			return fmt.Errorf("listening on %s: %w", cfg.GRPCAddr, err)
 		}
