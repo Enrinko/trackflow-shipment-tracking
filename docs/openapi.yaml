@@ -1,0 +1,213 @@
+openapi: 3.0.3
+info:
+  title: TrackFlow Tracker API
+  description: |
+    Публичный REST API сервиса трекинга грузов. События трекинга поступают
+    в систему через gRPC-сервис ingest (см. api/proto/) и появляются здесь
+    асинхронно — обычно в пределах долей секунды.
+
+    Формат ошибок единый для всех ответов: объект `error` с кодом,
+    сообщением и, для ошибок валидации, списком полей.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8130
+    description: Локальный docker compose
+
+paths:
+  /api/v1/shipments:
+    post:
+      summary: Зарегистрировать груз
+      description: Создаёт груз в статусе REGISTERED и выдаёт трек-номер.
+      operationId: registerShipment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin, destination]
+              additionalProperties: false
+              properties:
+                origin:
+                  type: string
+                  maxLength: 255
+                  example: Moscow
+                destination:
+                  type: string
+                  maxLength: 255
+                  example: Kazan
+      responses:
+        "201":
+          description: Груз зарегистрирован
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL созданного ресурса
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shipment" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/shipments/{trackingNumber}:
+    get:
+      summary: Текущее состояние груза
+      description: >
+        Горячий путь: ответ приходит из Redis-кеша (cache-aside, TTL 5 минут,
+        инвалидация при каждом применённом событии).
+      operationId: getShipment
+      parameters:
+        - $ref: "#/components/parameters/TrackingNumber"
+      responses:
+        "200":
+          description: Текущее состояние груза
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shipment" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/shipments/{trackingNumber}/events:
+    get:
+      summary: История событий груза
+      description: >
+        Страница истории, новые события первыми. Пагинация курсорная:
+        передайте `next_cursor` из предыдущего ответа в параметр `cursor`.
+      operationId: listShipmentEvents
+      parameters:
+        - $ref: "#/components/parameters/TrackingNumber"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          description: Значение next_cursor из предыдущей страницы
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: Страница истории событий
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/TrackingEvent" }
+                  next_cursor:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: null — страниц больше нет
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  parameters:
+    TrackingNumber:
+      name: trackingNumber
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^CF[0-9A-HJ-NP-Z]{10}$"
+      example: CF7K2M9PQ4R1
+
+  schemas:
+    Shipment:
+      type: object
+      required: [id, tracking_number, origin, destination, status, last_event_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tracking_number:
+          type: string
+          example: CF7K2M9PQ4R1
+        origin:
+          type: string
+          example: Moscow
+        destination:
+          type: string
+          example: Kazan
+        status:
+          type: string
+          enum: [REGISTERED, PICKED_UP, IN_TRANSIT, AT_HUB, OUT_FOR_DELIVERY, DELIVERED, CANCELLED]
+        last_event_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Время последнего применённого события (null до первого события)
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    TrackingEvent:
+      type: object
+      required: [event_id, type, location, occurred_at, applied, recorded_at]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: Идемпотентный ключ события, сгенерирован источником
+        type:
+          type: string
+          enum: [PICKED_UP, DEPARTED, ARRIVED_AT_HUB, OUT_FOR_DELIVERY, DELIVERED, CANCELLED]
+        location:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+          description: Когда событие произошло физически
+        applied:
+          type: boolean
+          description: >
+            Повлияло ли событие на статус груза. false — событие пришло с
+            опозданием (out-of-order) или переход запрещён конечным автоматом;
+            в историю оно попадает всегда.
+        recorded_at:
+          type: string
+          format: date-time
+          description: Когда событие записано системой
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [bad_request, validation_failed, not_found, method_not_allowed, internal]
+            message:
+              type: string
+            fields:
+              type: array
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос (формат или валидация)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

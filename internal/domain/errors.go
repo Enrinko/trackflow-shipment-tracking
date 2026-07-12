@@ -14,7 +14,16 @@ import (
 var (
 	// ErrShipmentNotFound is returned when a tracking number is unknown.
 	ErrShipmentNotFound = errors.New("shipment not found")
+	// ErrDuplicateTrackingNumber signals a (rare) generated-number collision;
+	// the registration use case retries with a fresh number.
+	ErrDuplicateTrackingNumber = errors.New("tracking number already exists")
 )
+
+// NewValidationError builds a single-field validation error; used by layers
+// that validate one value at the edge (e.g. a path parameter).
+func NewValidationError(field, message string) *ValidationError {
+	return &ValidationError{Fields: []FieldError{{Field: field, Message: message}}}
+}
 
 // FieldError describes a single invalid field.
 type FieldError struct {
