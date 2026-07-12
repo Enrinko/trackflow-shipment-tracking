@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package cargoflow.tracking.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "trackflow/gen/cargoflow/tracking/v1;trackingv1";
+
+// TrackingIngestService accepts tracking events from field devices (courier
+// apps, hub gate scanners) and publishes them into the event stream. The
+// service is intentionally write-only: reading shipment state is the
+// tracker's REST API's job.
+service TrackingIngestService {
+  // PublishEvents validates a batch of events and publishes the accepted
+  // ones. Results are per-event and preserve request order. The call is
+  // idempotent end-to-end: event_id deduplicates in the broker window and
+  // at the database, so retrying a failed batch is always safe.
+  rpc PublishEvents(PublishEventsRequest) returns (PublishEventsResponse);
+}
+
+// EventType mirrors the domain event vocabulary; each type drives the
+// shipment state machine towards one target status.
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  EVENT_TYPE_PICKED_UP = 1;
+  EVENT_TYPE_DEPARTED = 2;
+  EVENT_TYPE_ARRIVED_AT_HUB = 3;
+  EVENT_TYPE_OUT_FOR_DELIVERY = 4;
+  EVENT_TYPE_DELIVERED = 5;
+  EVENT_TYPE_CANCELLED = 6;
+}
+
+message TrackingEvent {
+  // Producer-generated UUID; the end-to-end idempotency key.
+  string event_id = 1;
+  // Public shipment identifier (CF + 10 chars).
+  string tracking_number = 2;
+  EventType type = 3;
+  // Free-form human-readable place, e.g. "Moscow hub, dock 4". Optional.
+  string location = 4;
+  // When the event physically happened (device clock, UTC).
+  google.protobuf.Timestamp occurred_at = 5;
+}
+
+message PublishEventsRequest {
+  // 1..500 events per batch; larger batches are rejected outright.
+  repeated TrackingEvent events = 1;
+}
+
+message EventResult {
+  string event_id = 1;
+
+  enum Ack {
+    ACK_UNSPECIFIED = 0;
+    ACK_ACCEPTED = 1;
+    ACK_REJECTED = 2;
+  }
+  Ack ack = 2;
+
+  // Human-readable rejection reason; empty when accepted.
+  string error = 3;
+}
+
+message PublishEventsResponse {
+  repeated EventResult results = 1;
+}

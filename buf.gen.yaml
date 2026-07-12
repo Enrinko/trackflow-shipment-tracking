@@ -1,0 +1,10 @@
+version: v2
+plugins:
+  # Local plugins installed inside the tools container (`make proto`):
+  # no host toolchain, no dependency on the remote plugin registry.
+  - local: protoc-gen-go
+    out: gen
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: gen
+    opt: paths=source_relative

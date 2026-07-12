@@ -1,7 +1,7 @@
 COMPOSE := docker compose
 TOOLS   := $(COMPOSE) run --rm tools
 
-.PHONY: up down logs ps build test test-integration test-e2e test-all lint vet fmt tidy cover loadgen psql
+.PHONY: up down logs ps build test test-integration test-e2e test-all lint vet fmt tidy cover loadgen psql proto
 
 up: ## Build and start the full stack
 	$(COMPOSE) up -d --build
@@ -53,3 +53,9 @@ loadgen: ## Send synthetic load through gRPC ingest (EVENTS=N SHIPMENTS=M)
 
 psql: ## psql into the dev database
 	$(COMPOSE) exec postgres psql -U trackflow trackflow
+
+proto: ## Regenerate gRPC code from api/proto (buf + local plugins, in container)
+	$(TOOLS) sh -c 'go install google.golang.org/protobuf/cmd/protoc-gen-go@latest \
+		&& go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest \
+		&& go install github.com/bufbuild/buf/cmd/buf@v1.71.0 \
+		&& buf lint && buf generate'
