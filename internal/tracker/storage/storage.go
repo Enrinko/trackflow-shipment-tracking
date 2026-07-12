@@ -44,7 +44,7 @@ func Migrate(databaseURL string) error {
 	if err != nil {
 		return fmt.Errorf("opening database for migrations: %w", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if err := goose.Up(db, "migrations"); err != nil {
 		return fmt.Errorf("applying migrations: %w", err)
 	}

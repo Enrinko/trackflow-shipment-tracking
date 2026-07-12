@@ -74,7 +74,7 @@ func run(target, apiBase string, shipments, totalEvents, concurrency, batchSize 
 	if err != nil {
 		return fmt.Errorf("dialing ingest: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	client := trackingv1.NewTrackingIngestServiceClient(conn)
 
 	// Pre-generate the workload so the measurement covers publishing only.
@@ -129,7 +129,13 @@ func registerShipments(apiBase string, n int) ([]string, error) {
 	numbers := make([]string, 0, n)
 	for i := 0; i < n; i++ {
 		body := bytes.NewBufferString(`{"origin":"Moscow","destination":"Kazan"}`)
-		resp, err := client.Post(apiBase+"/api/v1/shipments", "application/json", body)
+		req, err := http.NewRequestWithContext(context.Background(),
+			http.MethodPost, apiBase+"/api/v1/shipments", body)
+		if err != nil {
+			return nil, fmt.Errorf("building register request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("registering shipment: %w", err)
 		}
@@ -137,7 +143,7 @@ func registerShipments(apiBase string, n int) ([]string, error) {
 			TrackingNumber string `json:"tracking_number"`
 		}
 		err = json.NewDecoder(resp.Body).Decode(&dto)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if err != nil || dto.TrackingNumber == "" {
 			return nil, fmt.Errorf("unexpected register response (status %d): %w", resp.StatusCode, err)
 		}
@@ -192,13 +198,18 @@ func waitMaterialized(apiBase, trackingNumber string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		resp, err := client.Get(apiBase + "/api/v1/shipments/" + trackingNumber)
+		req, err := http.NewRequestWithContext(context.Background(),
+			http.MethodGet, apiBase+"/api/v1/shipments/"+trackingNumber, nil)
+		if err != nil {
+			return fmt.Errorf("building status request: %w", err)
+		}
+		resp, err := client.Do(req)
 		if err == nil {
 			var dto struct {
 				Status string `json:"status"`
 			}
 			decodeErr := json.NewDecoder(resp.Body).Decode(&dto)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if decodeErr == nil && dto.Status != "REGISTERED" {
 				fmt.Printf("sample shipment %s materialized with status %s\n", trackingNumber, dto.Status)
 				return nil
