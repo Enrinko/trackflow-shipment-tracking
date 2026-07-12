@@ -89,8 +89,9 @@ services:
       retries: 12
 
   # Dev/CI toolbox: tests, vet, tidy run here — the host never needs Go.
+  # Debian-based image: the race detector needs cgo, unavailable on alpine.
   tools:
-    image: golang:1.26-alpine
+    image: golang:1.26
     working_dir: /src
     profiles: [tools]
     <<: *go-caches
